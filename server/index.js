@@ -31,6 +31,15 @@ const send = (response, status, body) => {
   response.end(JSON.stringify(body));
 };
 
+const getNowMs = () => {
+  const mockNow = process.env.MOCK_NOW?.trim();
+  if (!mockNow) return Date.now();
+  const parsed = Date.parse(mockNow);
+  return Number.isFinite(parsed) ? parsed : Date.now();
+};
+
+const getBookingStartMs = (date, startTime) => Date.parse(`${date}T${startTime}:00+07:00`);
+
 const sendStatic = (response, filePath, headOnly) => {
   const ext = extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
@@ -193,10 +202,16 @@ createServer(async (request, response) => {
       if (parsed?.scope === 'following') scope = 'following';
     }
 
-    const existing = db.prepare('SELECT id, status, series_id AS seriesId, date FROM bookings WHERE id = ?').get(bookingId);
+    const existing = db
+      .prepare('SELECT id, status, series_id AS seriesId, date, start_time AS startTime FROM bookings WHERE id = ?')
+      .get(bookingId);
     if (!existing) return send(response, 404, {error: 'Không tìm thấy lịch đặt'});
     if (existing.status === 'cancelled') {
       return send(response, 409, {error: 'Lịch này đã được hủy trước đó'});
+    }
+    const bookingStartMs = getBookingStartMs(existing.date, existing.startTime);
+    if (Number.isFinite(bookingStartMs) && getNowMs() >= bookingStartMs) {
+      return send(response, 409, {error: 'Không thể hủy lịch đã bắt đầu'});
     }
 
     let cancelledIds = [];
